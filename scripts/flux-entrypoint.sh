@@ -78,7 +78,7 @@ stop_server() {
   pid="$(flux_game_pid)"
   pid="${pid:-${game_pid}}"
   [ -n "${pid}" ] || return 1
-  if python3 /opt/flux/fluxase.py rcon SaveWorld 2>/dev/null | grep -q 'World Saved'; then
+  if grep -q 'World Saved' < <(python3 /opt/flux/fluxase.py rcon SaveWorld 2>/dev/null); then
     saved=0
   fi
   kill -INT "${pid}" 2>/dev/null
