@@ -100,7 +100,7 @@ term_handler() {
 trap term_handler TERM INT
 
 update_server() {
-  local attempt validate want have req info got beta=()
+  local attempt validate want have req info got seen refused acf="${s}/steamapps/appmanifest_${FLUX_STEAM_APP}.acf" beta=()
   want="$(ase steam-branch)"
   have="$(ase steam-branch installed)"
   req="$(ase steam-branch requested)"
@@ -129,8 +129,15 @@ update_server() {
     beta=(-beta public)
   fi
   flux_log "updating the server from Steam (app ${FLUX_STEAM_APP}, branch ${want})"
+  # SteamCMD's depotcache lives on the install volume: it holds the installed build's manifest, which
+  # an update starts from and which Steam refuses an anonymous login once a newer build is public.
+  if ! flux_link_depotcache "${FLUX_STEAM_HOME}/depotcache" "${s}/flux-steam/depotcache"; then
+    flux_log "WARN could not keep SteamCMD's depotcache on the install volume"
+  fi
   validate=""
   for attempt in 1 2 3 4 5; do
+    [ "${terminating}" = "1" ] && return 2
+    seen="$(flux_file_size "${FLUX_STEAM_CONTENT_LOG}")"
     # shellcheck disable=SC2086  # validate is "" or "validate"
     # app_info_update + a second app_update: SteamCMD answers "Missing configuration" to a first
     # app_update now and then (measured with this app and the ATS server).
@@ -141,10 +148,15 @@ update_server() {
       flux_log "server build $(flux_installed_build "${s}/steamapps/appmanifest_${FLUX_STEAM_APP}.acf") (branch ${want})"
       return 0
     fi
-    [ "${terminating}" = "1" ] && return 1
+    [ "${terminating}" = "1" ] && return 2
     validate="validate"
+    refused=""
+    if grep -aqE "state is 0x6( |$)" /tmp/steamcmd.log \
+      && tail -c +"$((seen + 1))" "${FLUX_STEAM_CONTENT_LOG}" 2>/dev/null | flux_manifest_denied "${FLUX_STEAM_APP}"; then
+      refused=" (Steam refused the manifest of build $(flux_installed_build "${acf}"); validate starts from the same manifest)"
+    fi
     got="$(ase steam-branch installed)"
-    flux_log "WARN steamcmd failed (attempt ${attempt}/5): $(grep -aE 'ERROR|Error|error' /tmp/steamcmd.log | tail -1 | tr -d '\r')${got:+ [install on branch ${got}, wanted ${want}]}; retrying in 5s with validate"
+    flux_log "WARN steamcmd failed (attempt ${attempt}/5): $(grep -aE 'ERROR|Error|error' /tmp/steamcmd.log | tail -1 | tr -d '\r')${got:+ [install on branch ${got}, wanted ${want}]}${refused}; retrying in 5s with validate"
     sleep 5
   done
   if [ -x "${s}/${FLUX_GAME_BINARY}" ]; then
@@ -285,7 +297,8 @@ start_generation() {
   generation=$((generation + 1))
   rm -f "${FLUX_RESTART_MARKER}"
 
-  update_server || return 1
+  update_server
+  case $? in 0) ;; 2) return 2 ;; *) return 1 ;; esac
   while IFS= read -r line; do flux_log "update: ${line#\# }"; done < <(ase update-done 2>&1)
   [ "${terminating}" = "1" ] && return 2
   link_saved

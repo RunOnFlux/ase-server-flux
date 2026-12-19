@@ -4,6 +4,9 @@ The ARK: Survival Evolved dedicated server for [Flux](https://runonflux.io), as
 `runonflux/ase-server-flux`. The game's Linux server (Steam app 376030, ~23 GB), installed and
 updated with SteamCMD on every start, under a supervisor that:
 
+- keeps SteamCMD's depot cache on the install volume (`flux-steam/depotcache`): it holds the installed build's
+  manifest, which an update starts from and which Steam refuses an anonymous login once a newer build is public
+  (the update then ends `state is 0x6`). A stop during the Steam download is a stop (exit 0), not a crash (exit 42)
 - writes `GameUserSettings.ini` and `Game.ini` from the environment and the hub's panel (session
   name, players, password, PvE, rates, difficulty, day/night, breeding, decay, damage, stacks...),
   keeping every line the server or the owner wrote that is not one of ours

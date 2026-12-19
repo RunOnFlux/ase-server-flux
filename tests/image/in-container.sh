@@ -54,7 +54,21 @@ beta="$(grep -o 'BetaKey"[^"]*"[^"]*"' "${acf}" 2>/dev/null | head -1 | cut -d'"
 args=("$@")
 for i in "${!args[@]}"; do [ "${args[$i]}" = "-beta" ] && beta="${args[$((i + 1))]}"; done
 [ "${beta}" = "public" ] && beta=""
-build=100; [ "${beta}" = "preaquatica" ] && build=50
+build="$(cat /tmp/standin-build 2>/dev/null || echo 100)"; [ "${beta}" = "preaquatica" ] && build=50
+# Like SteamCMD: an installed build is updated from its manifest in the depot cache; without it the
+# manifest is asked of Steam, which refuses any build but the one being installed (here: the target),
+# and the job ends "state is 0x6". /tmp/standin-slow makes the call take 3 seconds first.
+steam="${HOME}/.local/share/Steam"
+[ -f /tmp/standin-slow ] && sleep 3
+installed="$(awk -F'"' '$2 == "buildid" { print $4 }' "${acf}" 2>/dev/null)"
+if [ -n "${installed}" ] && [ "${installed}" != "${build}" ] && [ ! -f "${steam}/depotcache/376031_${installed}.manifest" ]; then
+  mkdir -p "${steam}/logs"
+  echo "[now] CDepotDownloadMgr::BYldRequestDepotManifest(App: 376030, Depot: 376031, Manifest: ${installed}, branch: ): Failed to get manifest request code, 'Access Denied'" >>"${steam}/logs/content_log.txt"
+  echo "Error! App '376030' state is 0x6 after update job."
+  exit 8
+fi
+mkdir -p "${steam}/depotcache"
+: >"${steam}/depotcache/376031_${build}.manifest"
 if [ -n "${beta}" ]; then
   printf '"AppState"\n{\n\t"buildid"\t\t"%s"\n\t"UserConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n\t"MountedConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n}\n' "${build}" "${beta}" "${beta}" >"${acf}"
 else
@@ -170,6 +184,49 @@ check "a stop ends the supervisor" "0" "$(status wait_for '! kill -0 ${entry} 2>
 check "with the world saved first, in the map's own folder" "0" "$(status grep -q saved "${data}/Saved/SavedArks/Ragnarok/Ragnarok.ark")"
 check "and says it was saved" "Saved and stopped" "$(python3 -c 'import json;print(json.load(open("'"${data}"'/flux/state.json"))["message"])')"
 check "the log never shows the admin password" "0" "$(grep -c "ServerAdminPassword=$(flux-ase admin-password)" "${logf}")"
+
+# --- Steam updates: the depot cache lives on the install volume ----------------------------------
+# One container start: until the server runs, then a stop. $1 = the log.
+start_once() {
+  /opt/flux/flux-entrypoint.sh >"$1" 2>&1 &
+  local pid=$!
+  wait_for 'grep -q "\"running\"" ${data}/flux/state.json' 90
+  kill -TERM "${pid}"
+  wait_for '! kill -0 '"${pid}"' 2>/dev/null' 30
+}
+srv=/mnt/ase/server
+acf="${srv}/steamapps/appmanifest_376030.acf"
+buildid() { awk -F'"' '$2 == "buildid" { print $4 }' "${acf}"; }
+check "SteamCMD's depot cache is on the install volume" "${srv}/flux-steam/depotcache" "$(readlink "${HOME}/.local/share/Steam/depotcache")"
+check "with the installed build's manifest" "0" "$(status test -f "${srv}/flux-steam/depotcache/376031_100.manifest")"
+# A new container (SteamCMD's own folder starts empty) and a new build on Steam.
+rm -rf "${HOME}/.local/share/Steam/depotcache"
+echo 200 >/tmp/standin-build
+: >/tmp/steamcmd-calls
+start_once /tmp/entry3.log
+check "a new container updates from the kept cache" "200" "$(buildid)"
+check "in one SteamCMD call" "1" "$(grep -c -- '+app_update' /tmp/steamcmd-calls)"
+# An install whose cache is gone: Steam refuses its manifest. There is no fallback (the install is
+# 23 GB): the old build is kept and started, and the log says why.
+rm -f "${srv}/flux-steam/depotcache"/*
+echo 300 >/tmp/standin-build
+: >/tmp/steamcmd-calls
+start_once /tmp/entry4.log
+check "an install without its cached manifest stays on its build" "200" "$(buildid)"
+check "the log names the refused build" "1" "$([ "$(grep -c 'Steam refused the manifest of build 200' /tmp/entry4.log)" -ge 1 ] && echo 1 || echo 0)"
+check "and the server starts on it" "1" "$(grep -c 'starting the build already installed' /tmp/entry4.log)"
+# A stop during the Steam download is a stop (exit 0), not "could not be prepared" (exit 42).
+touch /tmp/standin-slow
+: >/tmp/steamcmd-calls
+/opt/flux/flux-entrypoint.sh >/tmp/entry5.log 2>&1 &
+entry5=$!
+wait_for '[ -s /tmp/steamcmd-calls ]' 30
+kill -TERM "${entry5}"
+wait "${entry5}"
+check "a stop during the Steam download exits 0" "0" "$?"
+check "and is not reported as a failed install" "0" "$(grep -c 'could not be prepared' /tmp/entry5.log)"
+check "the state is stopped" "stopped" "$(python3 -c 'import json;print(json.load(open("'"${data}"'/flux/state.json"))["state"])')"
+rm -f /tmp/standin-slow /tmp/standin-build
 
 # --- flux.log is local; the banner ----------------------------------------------------------------
 check "flux.log is on the install volume" "0" "$(status test -s "${logf}")"
