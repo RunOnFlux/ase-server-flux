@@ -201,6 +201,21 @@ flux_link_depotcache() {
   mkdir -p "$(dirname "$1")" && ln -sfn "$2" "$1"
 }
 
+# $1 = SteamCMD's depotcache. True when it holds the GAME's depot manifest (any *.manifest that is not
+# the Workshop app's). A plain app_update that finds the app up to date does not rewrite the manifest
+# of the installed build (measured with real SteamCMD: only install, update and validate do), so a new
+# container, whose linked cache starts empty, needs one validate to refill it. The Workshop downloads
+# (workshop_download_item 346110) write 346110_<id>.manifest into the same folder: those do not count,
+# or the first mod would hide an empty game cache. The game's depots are 376031 and up, never 346110.
+flux_depotcache_filled() {
+  local f
+  for f in "$1"/*.manifest; do
+    [ -f "${f}" ] || continue
+    case "${f##*/}" in 346110_*) ;; *) return 0 ;; esac
+  done
+  return 1
+}
+
 # $1 = a file. Prints its size in bytes, 0 when it does not exist.
 flux_file_size() {
   if [ -f "$1" ]; then wc -c <"$1" | tr -d ' '; else echo 0; fi

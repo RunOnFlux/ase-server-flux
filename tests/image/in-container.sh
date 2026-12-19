@@ -67,8 +67,12 @@ if [ -n "${installed}" ] && [ "${installed}" != "${build}" ] && [ ! -f "${steam}
   echo "Error! App '376030' state is 0x6 after update job."
   exit 8
 fi
+# Like real SteamCMD, the installed build's manifest is written on a fresh install, a validate and a
+# real update, NOT when the app is already up to date.
 mkdir -p "${steam}/depotcache"
-: >"${steam}/depotcache/376031_${build}.manifest"
+if [ -z "${installed}" ] || [ "${installed}" != "${build}" ] || [[ " $* " == *" validate "* ]]; then
+  : >"${steam}/depotcache/376031_${build}.manifest"
+fi
 if [ -n "${beta}" ]; then
   printf '"AppState"\n{\n\t"buildid"\t\t"%s"\n\t"UserConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n\t"MountedConfig"\n\t{\n\t\t"BetaKey"\t\t"%s"\n\t}\n}\n' "${build}" "${beta}" "${beta}" >"${acf}"
 else
@@ -215,6 +219,21 @@ start_once /tmp/entry4.log
 check "an install without its cached manifest stays on its build" "200" "$(buildid)"
 check "the log names the refused build" "1" "$([ "$(grep -c 'Steam refused the manifest of build 200' /tmp/entry4.log)" -ge 1 ] && echo 1 || echo 0)"
 check "and the server starts on it" "1" "$(grep -c 'starting the build already installed' /tmp/entry4.log)"
+# An empty linked cache (a new container) with the game installed: one validate run fills it, once.
+# A Workshop manifest alone does not count as filled.
+rm -f "${srv}/flux-steam/depotcache"/*
+: >"${srv}/flux-steam/depotcache/346110_77.manifest"
+echo 200 >/tmp/standin-build
+: >/tmp/steamcmd-calls
+start_once /tmp/entry6.log
+check "an empty cache with the game installed: the first call validates" "1" "$(grep -c -- '+app_update 376030 +app_update 376030 validate' /tmp/steamcmd-calls)"
+check "the log says why" "1" "$(grep -c 'the depot cache is empty: one validate run to fill it' /tmp/entry6.log)"
+check "and the game's manifest is back" "0" "$(status test -f "${srv}/flux-steam/depotcache/376031_200.manifest")"
+: >/tmp/steamcmd-calls
+start_once /tmp/entry7.log
+check "the next start does not validate again" "0" "$(grep -c 'validate' /tmp/steamcmd-calls)"
+check "and still updates in one call" "1" "$(grep -c -- '+app_update' /tmp/steamcmd-calls)"
+check "without the empty-cache line" "0" "$(grep -c 'the depot cache is empty' /tmp/entry7.log)"
 # A stop during the Steam download is a stop (exit 0), not "could not be prepared" (exit 42).
 touch /tmp/standin-slow
 : >/tmp/steamcmd-calls

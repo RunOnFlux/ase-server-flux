@@ -6,7 +6,7 @@ updated with SteamCMD on every start, under a supervisor that:
 
 - keeps SteamCMD's depot cache on the install volume (`flux-steam/depotcache`): it holds the installed build's
   manifest, which an update starts from and which Steam refuses an anonymous login once a newer build is public
-  (the update then ends `state is 0x6`). A stop during the Steam download is a stop (exit 0), not a crash (exit 42)
+  (the update then ends `state is 0x6`). A stop seen while SteamCMD is not running (or once it returns) is a stop (exit 0), not a crash (exit 42); SteamCMD itself runs in the foreground and is not killed by the stop, so a download still running when Flux's 10 s stop timeout ends is SIGKILLed with the container
 - writes `GameUserSettings.ini` and `Game.ini` from the environment and the hub's panel (session
   name, players, password, PvE, rates, difficulty, day/night, breeding, decay, damage, stacks...),
   keeping every line the server or the owner wrote that is not one of ours
@@ -94,6 +94,7 @@ transfers between this server's maps (`mapTransfers`: a one-server cluster in `S
 
 ## Versions
 
+- **1.2.1** (2026-12-19): game updates after a re-created container: SteamCMD's depotcache is kept on the install volume (`flux-steam/depotcache`) so the installed build's manifest survives a container re-creation; when that cache holds no manifest of the game itself, a Workshop manifest `346110_*` does not count (every server after this release, since a plain start that finds the game up to date does not refill it) one `validate` run fills it. A stop seen while SteamCMD is not running is a stop (exit 0), not a crash (exit 42). No `state is 0x6` fresh-install fallback: this install is too large to hold two copies.
 - **1.2.0** (2026-11-27): the game can run on a Steam beta branch, such as `preaquatica` (the build before the Aquatica update).
   - `flux-ase set-settings '{"steamBranch": "preaquatica"}'` (the hub's Game Version card does this); `public`, blank or
     null is the default. It is kept in `settings.json`, so it needs no spec update and applies on the next start.

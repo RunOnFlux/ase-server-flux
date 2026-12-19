@@ -135,6 +135,14 @@ update_server() {
     flux_log "WARN could not keep SteamCMD's depotcache on the install volume"
   fi
   validate=""
+  # The link target starts EMPTY in a new container, and a plain app_update that finds the app up to
+  # date does not refill it (only install, update and validate write the installed build's manifest):
+  # the next game update would then end "state is 0x6". One validate (a re-hash of the install, no
+  # download) fills it; once a game manifest is there it is not repeated.
+  if [ -x "${s}/${FLUX_GAME_BINARY}" ] && ! flux_depotcache_filled "${FLUX_STEAM_HOME}/depotcache"; then
+    flux_log "the depot cache is empty: one validate run to fill it"
+    validate="validate"
+  fi
   for attempt in 1 2 3 4 5; do
     [ "${terminating}" = "1" ] && return 2
     seen="$(flux_file_size "${FLUX_STEAM_CONTENT_LOG}")"
@@ -157,8 +165,10 @@ update_server() {
     fi
     got="$(ase steam-branch installed)"
     flux_log "WARN steamcmd failed (attempt ${attempt}/5): $(grep -aE 'ERROR|Error|error' /tmp/steamcmd.log | tail -1 | tr -d '\r')${got:+ [install on branch ${got}, wanted ${want}]}${refused}; retrying in 5s with validate"
-    sleep 5
+    sleep 5 &
+    wait $!
   done
+  [ "${terminating}" = "1" ] && return 2
   if [ -x "${s}/${FLUX_GAME_BINARY}" ]; then
     flux_log "WARN could not update from Steam; starting the build already installed"
     return 0
