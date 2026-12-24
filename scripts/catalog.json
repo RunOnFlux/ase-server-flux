@@ -645,7 +645,7 @@
    "official": 1,
    "group": "breeding",
    "label": "Mating Interval",
-   "min": 0.1,
+   "min": 0.0001,
    "max": 100,
    "help": "Lower is shorter between matings."
   },
